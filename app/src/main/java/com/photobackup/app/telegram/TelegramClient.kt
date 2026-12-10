@@ -17,7 +17,7 @@ import kotlin.coroutines.resumeWithException
 /** שגיאה שטלגרם החזיר (קוד + טקסט באנגלית, למשל PHONE_CODE_INVALID) */
 class TelegramException(val code: Int, message: String) : Exception(message)
 
-data class Channel(val id: Long, val title: String)
+data class Channel(val id: Long, val title: String, val supergroupId: Long)
 
 /**
  * עטיפה ל-TDLib: החיבור לחשבון האישי, שליחת בקשות כ-suspend, ושליחת קבצים לערוץ.
@@ -187,7 +187,7 @@ class TelegramClient(context: Context, private val settings: Settings) {
             } catch (e: TelegramException) {
                 continue
             }
-            if (canPost(supergroup.status)) result += Channel(chatId, chat.title)
+            if (canPost(supergroup.status)) result += Channel(chatId, chat.title, type.supergroupId)
         }
         return result.sortedBy { it.title }
     }
@@ -239,7 +239,7 @@ class TelegramClient(context: Context, private val settings: Settings) {
                 continue
             }
             val supergroup = send(TdApi.GetSupergroup(type.supergroupId))
-            if (canPost(supergroup.status)) channels += Channel(chat.id, chat.title) else foundWithoutRights = true
+            if (canPost(supergroup.status)) channels += Channel(chat.id, chat.title, type.supergroupId) else foundWithoutRights = true
         }
         return SearchResult(channels, foundNotChannel, foundWithoutRights)
     }
@@ -251,6 +251,22 @@ class TelegramClient(context: Context, private val settings: Settings) {
     }
 
     // ---- שליחת קבצים ----
+
+    /**
+     * מוודא ש-TDLib טען את הערוץ לזיכרון לפני שליחה. בלי זה, אחרי הפעלה מחדש של האפליקציה
+     * SendMessage מחזיר "Chat not found" (נבדק בטלפון 10.12.2026).
+     * GetChat – מהמטמון המקומי; ואם אין שם – CreateSupergroupChat לפי מזהה ה-supergroup.
+     */
+    suspend fun openChannel(chatId: Long, supergroupId: Long) {
+        try {
+            send(TdApi.GetChat(chatId))
+            return
+        } catch (e: TelegramException) {
+            if (supergroupId == 0L) throw TelegramException(e.code, "CHANNEL_NOT_LOADED")
+        }
+        val chat = send(TdApi.CreateSupergroupChat(supergroupId, false))
+        if (chat.id != chatId) throw TelegramException(400, "CHANNEL_NOT_LOADED")
+    }
 
     /**
      * שולח קובץ כמסמך (בלי דחיסה) ומחכה עד שההעלאה לשרת הסתיימה.

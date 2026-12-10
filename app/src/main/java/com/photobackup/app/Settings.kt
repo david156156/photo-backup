@@ -33,6 +33,11 @@ class Settings(context: Context) {
         get() = prefs.getLong(KEY_CHANNEL_ID, 0L)
         set(value) = prefs.edit().putLong(KEY_CHANNEL_ID, value).apply()
 
+    /** מזהה ה-supergroup של הערוץ – מאפשר לטעון את הערוץ גם כש-TDLib עוד לא מכיר אותו. 0 = לא ידוע */
+    var channelSupergroupId: Long
+        get() = prefs.getLong(KEY_CHANNEL_SUPERGROUP_ID, 0L)
+        set(value) = prefs.edit().putLong(KEY_CHANNEL_SUPERGROUP_ID, value).apply()
+
     var channelTitle: String
         get() = prefs.getString(KEY_CHANNEL_TITLE, "") ?: ""
         set(value) = prefs.edit().putString(KEY_CHANNEL_TITLE, value).apply()
@@ -56,5 +61,6 @@ class Settings(context: Context) {
         const val KEY_API_HASH = "apiHash"
         const val KEY_CHANNEL_ID = "channelId"
         const val KEY_CHANNEL_TITLE = "channelTitle"
+        const val KEY_CHANNEL_SUPERGROUP_ID = "channelSupergroupId"
     }
 }

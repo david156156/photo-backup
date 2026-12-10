@@ -192,6 +192,7 @@ class MainActivity : ComponentActivity() {
                     setOnClickListener {
                         app.settings.channelId = channel.id
                         app.settings.channelTitle = channel.title
+                        app.settings.channelSupergroupId = channel.supergroupId
                         channelText.text = channelLabel()
                         channelList.removeAllViews()
                         showStatus("נבחר: ${channel.title}")
@@ -239,6 +240,7 @@ class MainActivity : ComponentActivity() {
                 return@addButton
             }
             showStatus("שולח…")
+            app.telegram.openChannel(chatId, app.settings.channelSupergroupId)
             val file = createTestFile()
             try {
                 app.telegram.sendDocument(chatId, file, "🧪 קובץ ניסיון מאפליקציית גיבוי התמונות")

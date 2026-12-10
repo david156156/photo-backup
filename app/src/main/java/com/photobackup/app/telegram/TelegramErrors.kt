@@ -16,6 +16,8 @@ fun telegramErrorText(error: Throwable): String {
         upper.contains("PHONE_CODE_INVALID") -> "הקוד שגוי. בדוק שוב בהודעה מטלגרם."
         upper.contains("PHONE_CODE_EXPIRED") -> "פג תוקף הקוד. התחל מחדש."
         upper.contains("PASSWORD_HASH_INVALID") -> "הסיסמה שגויה."
+        upper.contains("CHANNEL_NOT_LOADED") || upper.contains("CHAT NOT FOUND") ->
+            "טלגרם לא מצא את הערוץ. חפש ובחר אותו שוב (למעלה), ונסה שוב."
         upper.contains("NOT_A_MEMBER") -> "אתה לא חבר בערוץ של הקישור הזה."
         upper.contains("INVITE_HASH") -> "קישור ההזמנה לא תקין או שפג תוקפו."
         upper.contains("USERNAME_NOT_OCCUPIED") || upper.contains("USERNAME_INVALID") ->

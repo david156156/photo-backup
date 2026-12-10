@@ -26,6 +26,8 @@ class BackupRunner(
     suspend fun backupNow(progress: (String) -> Unit): Result = withContext(Dispatchers.IO) {
         val chatId = settings.channelId
         if (chatId == 0L) throw BackupException("קודם בחר ערוץ.")
+        progress("מתחבר לערוץ…")
+        telegram.openChannel(chatId, settings.channelSupergroupId)
 
         progress("מחפש תמונות וסרטונים חדשים…")
         val items = MediaScanner(context.contentResolver).cameraItemsSince(settings.backupStartSeconds)
