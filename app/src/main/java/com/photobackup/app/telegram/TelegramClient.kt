@@ -41,6 +41,12 @@ class TelegramClient(context: Context, private val settings: Settings) {
     // הודעות שנשלחו ומחכות לאישור מהשרת: מזהה ההודעה הזמני → תוצאה
     private val pendingMessages = ConcurrentHashMap<Long, CompletableDeferred<TdApi.Message>>()
 
+    // כל השיחות ש-TDLib מכיר: מזהה → כותרת וסוג. מתעדכן מהעדכונים (UpdateNewChat / UpdateChatTitle),
+    // כי GetChats לפי התיעוד של TDLib הוא "לצורכי מידע בלבד" ולא כולל בהכרח שיחות חדשות (נבדק בטלפון 10.12.2026)
+    private val knownChats = ConcurrentHashMap<Long, KnownChat>()
+
+    private data class KnownChat(val title: String, val type: TdApi.ChatType)
+
     // הגישה ללקוח דרך מנעול: העדכון הראשון יכול להגיע מחוט של TDLib עוד לפני שהשמה של הלקוח הסתיימה
     private val clientLock = Any()
     private lateinit var client: Client
@@ -68,6 +74,9 @@ class TelegramClient(context: Context, private val settings: Settings) {
     private fun onUpdate(update: TdApi.Object) {
         when (update) {
             is TdApi.UpdateAuthorizationState -> onAuthorizationState(update.authorizationState)
+            is TdApi.UpdateNewChat -> knownChats[update.chat.id] = KnownChat(update.chat.title, update.chat.type)
+            is TdApi.UpdateChatTitle ->
+                knownChats.computeIfPresent(update.chatId) { _, chat -> chat.copy(title = update.title) }
             is TdApi.UpdateMessageSendSucceeded ->
                 pendingMessages.remove(update.oldMessageId)?.complete(update.message)
             is TdApi.UpdateMessageSendFailed ->
@@ -165,19 +174,22 @@ class TelegramClient(context: Context, private val settings: Settings) {
 
     /** כל הערוצים (כולל בארכיון) שאני יוצר או מנהל בהם עם הרשאה לפרסם */
     suspend fun adminChannels(): List<Channel> {
-        val result = LinkedHashMap<Long, Channel>()
-        for (list in listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())) {
-            loadAllChats(list)
-            val chats = send(TdApi.GetChats(list, MAX_CHATS))
-            for (chatId in chats.chatIds) {
-                val chat = send(TdApi.GetChat(chatId))
-                val type = chat.type as? TdApi.ChatTypeSupergroup ?: continue
-                if (!type.isChannel) continue
-                val supergroup = send(TdApi.GetSupergroup(type.supergroupId))
-                if (canPost(supergroup.status)) result[chat.id] = Channel(chat.id, chat.title)
+        // מוודא ש-TDLib טען מהשרת את כל השיחות; כל שיחה שנטענת מגיעה כ-UpdateNewChat ל-knownChats
+        for (list in listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())) loadAllChats(list)
+
+        val result = ArrayList<Channel>()
+        for ((chatId, chat) in knownChats.entries.toList()) {
+            val type = chat.type as? TdApi.ChatTypeSupergroup ?: continue
+            if (!type.isChannel) continue
+            // ערוץ שנמחק או שאין אליו גישה – מדלגים עליו, לא מפילים את כל הרשימה
+            val supergroup = try {
+                send(TdApi.GetSupergroup(type.supergroupId))
+            } catch (e: TelegramException) {
+                continue
             }
+            if (canPost(supergroup.status)) result += Channel(chatId, chat.title)
         }
-        return result.values.toList()
+        return result.sortedBy { it.title }
     }
 
     /** טוען את רשימת השיחות מהשרת. טלגרם מחזיר 404 כשכבר נטען הכל */
