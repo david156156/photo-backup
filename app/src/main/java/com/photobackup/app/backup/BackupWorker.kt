@@ -7,6 +7,8 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
@@ -129,6 +131,17 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
         }
+
+        /** לבדיקה: מריץ את אותו גיבוי אוטומטי בעוד דקה, בלי לשנות את התזמון של 02:00 */
+        fun runTestSoon(context: Context) {
+            val request = OneTimeWorkRequestBuilder<BackupWorker>()
+                .setInitialDelay(1, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(TEST_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+        }
+
+        private const val TEST_WORK_NAME = "test-backup"
 
         /** מתי ההרצה הבאה (מילישניות), או null אם לא ידוע. חוסם – לקרוא מחוט רקע */
         fun nextRunAt(context: Context): Long? {

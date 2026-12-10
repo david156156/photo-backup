@@ -374,6 +374,11 @@ class MainActivity : ComponentActivity() {
             addText("עוד לא רץ גיבוי אוטומטי.")
         }
 
+        addButton("בדיקה: הרץ גיבוי אוטומטי בעוד דקה") {
+            BackupWorker.runTestSoon(applicationContext)
+            showStatus("נקבע. סגור את האפליקציה (החלק אותה מהרשימה) ובעוד דקה-שתיים אמורה להופיע התראה \"מגבה תמונות\". אחר כך פתח שוב ובדוק את \"האחרונה\".")
+        }
+
         addText("כדי ששיאומי לא יעצור את הגיבוי בלילה:")
         val power = getSystemService(PowerManager::class.java)
         val ignoring = power?.isIgnoringBatteryOptimizations(packageName) == true
