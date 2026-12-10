@@ -70,6 +70,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // קריאת תאריך הצילום מתוך התמונה (EXIF)
     implementation("androidx.exifinterface:exifinterface:1.4.1")
+    // הגיבוי האוטומטי היומי
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
 
     testImplementation("junit:junit:4.13.2")
 }

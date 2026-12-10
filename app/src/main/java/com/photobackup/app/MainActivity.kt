@@ -1,12 +1,14 @@
 package com.photobackup.app
 
 import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.text.InputType
 import android.view.View
 import android.view.WindowInsets
@@ -21,14 +23,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.photobackup.app.backup.BackupException
+import com.photobackup.app.backup.BackupNotifications
 import com.photobackup.app.backup.BackupRunner
+import com.photobackup.app.backup.BackupWorker
 import com.photobackup.app.backup.MediaPermissions
+import com.photobackup.app.backup.summary
 import com.photobackup.app.telegram.Channel
 import com.photobackup.app.telegram.ChannelLinks
 import com.photobackup.app.telegram.TelegramException
 import com.photobackup.app.telegram.telegramErrorText
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.text.SimpleDateFormat
@@ -263,6 +270,8 @@ class MainActivity : ComponentActivity() {
             showStatus(backupResultText(result), isError = result.tooBig.isNotEmpty() || result.warnings.isNotEmpty())
         }
 
+        renderAutoBackupSection()
+
         addText("סף איחוד (MB): כשהזיפים היומיים מגיעים יחד לגודל הזה, הם מתאחדים לזיפ אחד. רגיל: ${Settings.DEFAULT_THRESHOLD_MB}.")
         val thresholdInput = addInput("MB", InputType.TYPE_CLASS_NUMBER).apply {
             setText(app.settings.consolidateThresholdMb.toString())
@@ -335,20 +344,99 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun backupResultText(result: BackupRunner.Result): String {
-        val lines = ArrayList<String>()
-        val zipsText = if (result.zips == 1) "זיפ אחד" else "${result.zips} זיפים"
-        lines += when (result.outcome) {
-            BackupRunner.Outcome.NOTHING_NEW -> "אין תמונות או סרטונים חדשים."
-            BackupRunner.Outcome.DAILY -> "✅ זיפ יומי: ${result.sentFiles} קבצים חדשים ב-$zipsText."
-            BackupRunner.Outcome.CONSOLIDATED -> "✅ איחוד: ${result.sentFiles} קבצים ב-$zipsText מאוחד."
-            BackupRunner.Outcome.RELABELED -> "✅ הזיפ היומי היחיד שהמתין סומן כמאוחד (בלי להעלות שוב)."
-        }
-        if (result.deletedZips > 0) lines += "🗑 נמחקו מהערוץ ${result.deletedZips} זיפים יומיים שאוחדו."
-        if (!MediaPermissions.hasLocationAccess(this)) lines += "⚠️ אין הרשאה למיקום שבתמונות – הן גובו בלי מיקום."
-        if (result.tooBig.isNotEmpty()) lines += "⚠️ גדולים מדי לטלגרם (לא גובו): ${result.tooBig.joinToString(", ")}"
-        lines += result.warnings.map { "⚠️ $it" }
-        return lines.joinToString("\n")
+        val location = if (MediaPermissions.hasLocationAccess(this)) "" else "\n⚠️ אין הרשאה למיקום שבתמונות – הן גובו בלי מיקום."
+        return result.summary() + location
     }
+
+    // ---- גיבוי אוטומטי ----
+
+    private fun renderAutoBackupSection() {
+        addText("גיבוי אוטומטי: כל לילה בסביבות 02:00 (אנדרואיד עשוי לאחר קצת כדי לחסוך בסוללה).")
+        val nextText = addText("ההרצה הבאה: בודק…")
+        lifecycleScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                try {
+                    BackupWorker.nextRunAt(applicationContext)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            nextText.text = "ההרצה הבאה: " + (next?.let { formatTime(it) } ?: "לא ידוע")
+        }
+
+        val lastAt = app.settings.lastAutoAt
+        if (lastAt > 0) {
+            val icon = if (app.settings.lastAutoOk) "" else "⚠️ "
+            addText("$icon האחרונה (${formatTime(lastAt)}):\n${app.settings.lastAutoText}").apply {
+                if (!app.settings.lastAutoOk) setTextColor(Color.rgb(176, 0, 32))
+            }
+        } else {
+            addText("עוד לא רץ גיבוי אוטומטי.")
+        }
+
+        addText("כדי ששיאומי לא יעצור את הגיבוי בלילה:")
+        val power = getSystemService(PowerManager::class.java)
+        val ignoring = power?.isIgnoringBatteryOptimizations(packageName) == true
+        addButton(if (ignoring) "✅ סוללה: ללא הגבלות" else "1. סוללה: ללא הגבלות") {
+            openBatterySettings()
+        }
+        addButton("2. הפעלה אוטומטית (Autostart)") {
+            openAutostartSettings()
+        }
+        if (!BackupNotifications.canNotify(this)) {
+            addButton("3. לאפשר התראות (כדי לדעת כשמשהו לא עובד)") {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            render(app.telegram.authState.value)
+        }
+
+    private fun openBatterySettings() {
+        val power = getSystemService(PowerManager::class.java)
+        if (power?.isIgnoringBatteryOptimizations(packageName) == true) {
+            // כבר מאושר – פותחים את הגדרות האפליקציה לבדיקה
+            openAppSettings()
+            return
+        }
+        try {
+            startActivity(
+                Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+            )
+        } catch (e: Exception) {
+            openAppSettings()
+        }
+    }
+
+    /**
+     * מסך ה-Autostart של שיאומי (MIUI/HyperOS). זה רכיב של שיאומי שאינו חלק מאנדרואיד הרשמי –
+     * אם הוא לא קיים בגרסה שלך, נפתחות הגדרות האפליקציה הרגילות.
+     */
+    private fun openAutostartSettings() {
+        val xiaomi = Intent().setComponent(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+        )
+        try {
+            startActivity(xiaomi)
+        } catch (e: Exception) {
+            showStatus("לא מצאתי את מסך ה-Autostart – פתחתי את הגדרות האפליקציה. חפש שם \"הפעלה אוטומטית\".")
+            openAppSettings()
+        }
+    }
+
+    private fun openAppSettings() {
+        startActivity(
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+        )
+    }
+
+    private fun formatTime(millis: Long): String =
+        DateTimeFormatter.ofPattern("dd.MM HH:mm", Locale.US).format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 
     private fun channelLabel(): String {
         val title = app.settings.channelTitle

@@ -60,8 +60,26 @@ class Settings(context: Context) {
         get() = prefs.getInt(KEY_THRESHOLD_MB, DEFAULT_THRESHOLD_MB)
         set(value) = prefs.edit().putInt(KEY_THRESHOLD_MB, value).apply()
 
+    // ---- הגיבוי האוטומטי האחרון (לתצוגה במסך) ----
+
+    /** מתי רץ (מילישניות), 0 = עוד לא רץ */
+    var lastAutoAt: Long
+        get() = prefs.getLong(KEY_LAST_AUTO_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_AUTO_AT, value).apply()
+
+    var lastAutoText: String
+        get() = prefs.getString(KEY_LAST_AUTO_TEXT, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_LAST_AUTO_TEXT, value).apply()
+
+    var lastAutoOk: Boolean
+        get() = prefs.getBoolean(KEY_LAST_AUTO_OK, true)
+        set(value) = prefs.edit().putBoolean(KEY_LAST_AUTO_OK, value).apply()
+
     companion object {
         const val DEFAULT_THRESHOLD_MB = 100
+        private const val KEY_LAST_AUTO_AT = "lastAutoAt"
+        private const val KEY_LAST_AUTO_TEXT = "lastAutoText"
+        private const val KEY_LAST_AUTO_OK = "lastAutoOk"
         private const val KEY_THRESHOLD_MB = "consolidateThresholdMb"
         private const val KEY_BACKUP_START = "backupStartSeconds"
         private const val KEY_API_ID = "apiId"
