@@ -53,8 +53,12 @@
   ננעל על commit מסוים של `tdlib/td`. (2) בניית האפליקציה – מורידה את ה-Release ובונה APK בכמה דקות.
 
 ### לא ידוע עדיין
-- זמן הבנייה של TDLib – לא כתוב בתיעוד. יתברר בהרצה הראשונה (ההנחה: עשרות דקות. מגבלת ריצה ב-GitHub היא 6 שעות).
-- שמות חבילות ה-apt המדויקים ב-Ubuntu – ייבדקו מול `check-environment.sh` כשנכתוב את ה-workflow.
+### תוצאות (10.12.2026)
+- הבנייה: 19 דקות בסך הכל (OpenSSL כ-2.5, TDLib כ-15) במאגר ציבורי, עם swap של 16GB ו-`CMAKE_BUILD_PARALLEL_LEVEL=2`.
+  בלי ההגנות האלה, במאגר פרטי, המחשב קרס (כנראה מחוסר זיכרון).
+- חבילות apt נדרשות ב-Ubuntu: `gperf`, `php-cli` (כל השאר כבר מותקן). JDK 17 דרך `actions/setup-java`.
+- Release: `tdlib-13dc0eb122` → `tdlib.zip` (23MB): `tdlib/libs/arm64-v8a/libtdjni.so`,
+  `tdlib/java/org/drinkless/tdlib/TdApi.java`, `Client.java`.
 
 ## מגבלות וזהירות
 - **Flood wait:** טלגרם יכול לבקש להמתין N שניות – ממתינים וממשיכים, לא מנסים לעקוף.
