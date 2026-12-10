@@ -36,7 +36,8 @@
 ## מבנה הקוד
 - `app/src/main/java/com/photobackup/app/` – `MainActivity` (מסך), `App` (מופעים יחידים), `Settings`, `Validation`.
 - `.../telegram/` – `TelegramClient` (עטיפה ל-TDLib), `TelegramErrors` (שגיאות בעברית), `ChannelLinks`.
-- `.../backup/` – `MediaScanner`, `CaptureDates`, `Naming`, `ZipBuilder`, `BackupRunner`, `MediaPermissions`.
+- `.../backup/` – `MediaScanner`, `CaptureDates`, `Naming`, `ZipBuilder`, `BackupRunner`, `BackupPlanner`, `BackupDb`,
+  `BackupWorker` (אוטומטי 02:00), `DailySchedule`, `BackupNotifications`, `MediaPermissions`.
 - `tdlib/` – לא במאגר; מורד מה-Release בזמן הבנייה.
 
 ## חוקי ברזל לעבודה בפרויקט
