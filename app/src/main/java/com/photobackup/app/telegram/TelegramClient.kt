@@ -204,6 +204,46 @@ class TelegramClient(context: Context, private val settings: Settings) {
         }
     }
 
+    /** כמה שיחות TDLib מכיר כרגע (לאבחון כשערוץ לא נמצא) */
+    val knownChatCount: Int get() = knownChats.size
+
+    /** תוצאת חיפוש: ערוצים מתאימים, וגם מה נמצא ולא התאים – כדי להסביר למשתמש למה */
+    data class SearchResult(val channels: List<Channel>, val foundNotChannel: Boolean, val foundWithoutRights: Boolean)
+
+    /** מחפש ערוץ לפי שם, קישור הזמנה (t.me/+…) או שם משתמש (@name / t.me/name) */
+    suspend fun findChannels(query: ChannelQuery): SearchResult {
+        val chatIds = LinkedHashSet<Long>()
+        when (query) {
+            is ChannelQuery.InviteLink -> {
+                val info = send(TdApi.CheckChatInviteLink(query.url))
+                // 0 = אני לא חבר בערוץ
+                if (info.chatId == 0L) throw TelegramException(400, "NOT_A_MEMBER")
+                chatIds += info.chatId
+            }
+            is ChannelQuery.Username -> chatIds += send(TdApi.SearchPublicChat(query.username)).id
+            is ChannelQuery.Title -> {
+                // חיפוש בשרת (גם שיחות שעוד לא נטענו לטלפון) וגם בשיחות המוכרות
+                chatIds += send(TdApi.SearchChatsOnServer(query.text, null, SEARCH_LIMIT)).chatIds.toList()
+                chatIds += send(TdApi.SearchChats(query.text, null, SEARCH_LIMIT)).chatIds.toList()
+            }
+        }
+
+        val channels = ArrayList<Channel>()
+        var foundNotChannel = false
+        var foundWithoutRights = false
+        for (chatId in chatIds) {
+            val chat = send(TdApi.GetChat(chatId))
+            val type = chat.type as? TdApi.ChatTypeSupergroup
+            if (type == null || !type.isChannel) {
+                foundNotChannel = true
+                continue
+            }
+            val supergroup = send(TdApi.GetSupergroup(type.supergroupId))
+            if (canPost(supergroup.status)) channels += Channel(chat.id, chat.title) else foundWithoutRights = true
+        }
+        return SearchResult(channels, foundNotChannel, foundWithoutRights)
+    }
+
     private fun canPost(status: TdApi.ChatMemberStatus): Boolean = when (status) {
         is TdApi.ChatMemberStatusCreator -> true
         is TdApi.ChatMemberStatusAdministrator -> status.rights.canPostMessages
@@ -246,5 +286,6 @@ class TelegramClient(context: Context, private val settings: Settings) {
     private companion object {
         const val MAX_CHATS = 500
         const val MAX_LOAD_ROUNDS = 20
+        const val SEARCH_LIMIT = 50
     }
 }

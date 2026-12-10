@@ -17,6 +17,8 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.photobackup.app.telegram.Channel
+import com.photobackup.app.telegram.ChannelLinks
 import com.photobackup.app.telegram.TelegramException
 import com.photobackup.app.telegram.telegramErrorText
 import kotlinx.coroutines.launch
@@ -170,14 +172,8 @@ class MainActivity : ComponentActivity() {
         val channelText = addText(channelLabel())
         val channelList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        addButton("טען את הערוצים שלי") {
-            showStatus("טוען ערוצים…")
-            val channels = app.telegram.adminChannels()
+        fun showChannelChoices(channels: List<Channel>) {
             channelList.removeAllViews()
-            if (channels.isEmpty()) {
-                showStatus("לא נמצאו ערוצים שאתה מנהל בהם עם הרשאת פרסום.", isError = true)
-                return@addButton
-            }
             showStatus("בחר ערוץ:")
             for (channel in channels) {
                 channelList.addView(Button(this).apply {
@@ -192,6 +188,37 @@ class MainActivity : ComponentActivity() {
                     }
                 })
             }
+        }
+
+        addText("חיפוש ערוץ – שם הערוץ, או קישור אליו (בערוץ: פרטי הערוץ → קישור הזמנה):")
+        val searchInput = addInput("שם הערוץ או קישור t.me/…", InputType.TYPE_CLASS_TEXT)
+        addButton("חפש") {
+            val query = ChannelLinks.parse(searchInput.text.toString())
+            if (query == null) {
+                showStatus("כתוב שם של ערוץ או הדבק קישור.", isError = true)
+                return@addButton
+            }
+            showStatus("מחפש…")
+            val result = app.telegram.findChannels(query)
+            channelList.removeAllViews()
+            when {
+                result.channels.isNotEmpty() -> showChannelChoices(result.channels)
+                result.foundWithoutRights -> showStatus("נמצא ערוץ, אבל אין לך בו הרשאה לפרסם.", isError = true)
+                result.foundNotChannel -> showStatus("נמצאה שיחה בשם הזה, אבל היא לא ערוץ (אולי קבוצה?).", isError = true)
+                else -> showStatus("לא נמצא ערוץ. נסה להדביק את קישור ההזמנה של הערוץ.", isError = true)
+            }
+        }
+
+        addButton("או: טען את כל הערוצים שלי") {
+            showStatus("טוען ערוצים…")
+            val channels = app.telegram.adminChannels()
+            if (channels.isEmpty()) {
+                channelList.removeAllViews()
+                showStatus("לא נמצאו ערוצים שאתה מנהל בהם (נבדקו ${app.telegram.knownChatCount} שיחות).", isError = true)
+                return@addButton
+            }
+            showChannelChoices(channels)
+            showStatus("בחר ערוץ (נבדקו ${app.telegram.knownChatCount} שיחות):")
         }
         content.addView(channelList)
 
