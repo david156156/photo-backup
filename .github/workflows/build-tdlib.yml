@@ -1,0 +1,68 @@
+# בניית TDLib לאנדרואיד מהקוד הרשמי (tdlib/td), לפי example/android.
+# רץ ידנית בלבד – רק כשרוצים לעדכן גרסה. התוצאה נשמרת כ-Release בשם tdlib-<commit>,
+# ו-workflow בניית האפליקציה מוריד אותה משם. פרטים: docs/telegram.md
+name: Build TDLib
+
+on:
+  workflow_dispatch:
+    inputs:
+      td_commit:
+        description: "commit של tdlib/td לבנייה"
+        required: true
+        default: "13dc0eb1222c037858df722cb0141ec436bb23b2"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gperf php-cli
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Checkout tdlib/td at the pinned commit
+        run: |
+          git init td
+          cd td
+          git remote add origin https://github.com/tdlib/td.git
+          git fetch --depth 1 origin "${{ inputs.td_commit }}"
+          git checkout FETCH_HEAD
+
+      - name: Check environment
+        working-directory: td/example/android
+        run: ./check-environment.sh
+
+      - name: Fetch Android SDK and NDK
+        working-directory: td/example/android
+        run: ./fetch-sdk.sh
+
+      - name: Build OpenSSL
+        working-directory: td/example/android
+        run: ./build-openssl.sh
+
+      # ממשק Java, רק arm64-v8a (טלפון שיאומי 64 ביט). שאר הפרמטרים – ברירת המחדל של הסקריפט
+      - name: Build TDLib
+        working-directory: td/example/android
+        run: ./build-tdlib.sh '' '' '' '' 'Java' '' 'arm64-v8a'
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT="${{ inputs.td_commit }}"
+          SHORT="${SHORT:0:10}"
+          TAG="tdlib-$SHORT"
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh release create "$TAG" td/example/android/tdlib/tdlib.zip \
+            --repo "${{ github.repository }}" \
+            --title "TDLib $SHORT (arm64-v8a, Java)" \
+            --notes "Built from https://github.com/tdlib/td/commit/${{ inputs.td_commit }} using example/android scripts."
