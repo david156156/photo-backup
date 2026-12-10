@@ -55,12 +55,19 @@ class Settings(context: Context) {
             return now
         }
 
-    private companion object {
-        const val KEY_BACKUP_START = "backupStartSeconds"
-        const val KEY_API_ID = "apiId"
-        const val KEY_API_HASH = "apiHash"
-        const val KEY_CHANNEL_ID = "channelId"
-        const val KEY_CHANNEL_TITLE = "channelTitle"
-        const val KEY_CHANNEL_SUPERGROUP_ID = "channelSupergroupId"
+    /** מאיזה גודל (MB) הזיפים היומיים מתאחדים לזיפ אחד (docs/architecture.md). ברירת מחדל 100 */
+    var consolidateThresholdMb: Int
+        get() = prefs.getInt(KEY_THRESHOLD_MB, DEFAULT_THRESHOLD_MB)
+        set(value) = prefs.edit().putInt(KEY_THRESHOLD_MB, value).apply()
+
+    companion object {
+        const val DEFAULT_THRESHOLD_MB = 100
+        private const val KEY_THRESHOLD_MB = "consolidateThresholdMb"
+        private const val KEY_BACKUP_START = "backupStartSeconds"
+        private const val KEY_API_ID = "apiId"
+        private const val KEY_API_HASH = "apiHash"
+        private const val KEY_CHANNEL_ID = "channelId"
+        private const val KEY_CHANNEL_TITLE = "channelTitle"
+        private const val KEY_CHANNEL_SUPERGROUP_ID = "channelSupergroupId"
     }
 }

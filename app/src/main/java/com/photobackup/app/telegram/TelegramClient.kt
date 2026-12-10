@@ -250,6 +250,38 @@ class TelegramClient(context: Context, private val settings: Settings) {
         else -> false
     }
 
+    // ---- מחיקה והורדה (לאיחוד זיפים) ----
+
+    /** מוחק הודעות מהערוץ (לכל המשתמשים) */
+    suspend fun deleteMessages(chatId: Long, messageIds: List<Long>) {
+        if (messageIds.isEmpty()) return
+        send(TdApi.DeleteMessages(chatId, messageIds.toLongArray(), true))
+    }
+
+    /** קובץ שהורד מטלגרם: המזהה שלו ב-TDLib (כדי למחוק אחר כך) והמיקום בטלפון */
+    data class Downloaded(val fileId: Int, val file: File)
+
+    /** מוריד את הקובץ שמצורף להודעה בערוץ, ומחכה עד שההורדה הסתיימה */
+    suspend fun downloadDocument(chatId: Long, messageId: Long): Downloaded {
+        val message = send(TdApi.GetMessage(chatId, messageId))
+        val content = message.content as? TdApi.MessageDocument
+            ?: throw TelegramException(404, "NOT_A_DOCUMENT")
+        val file = send(TdApi.DownloadFile(content.document.document.id, 32, 0, 0, true))
+        if (!file.local.isDownloadingCompleted || file.local.path.isNullOrEmpty()) {
+            throw TelegramException(500, "DOWNLOAD_FAILED")
+        }
+        return Downloaded(file.id, File(file.local.path))
+    }
+
+    /** מוחק מהטלפון קובץ ש-TDLib הוריד */
+    suspend fun deleteDownloaded(fileId: Int) {
+        try {
+            send(TdApi.DeleteFile(fileId))
+        } catch (e: TelegramException) {
+            // לא קריטי – רק מקום בטלפון
+        }
+    }
+
     // ---- שליחת קבצים ----
 
     /**

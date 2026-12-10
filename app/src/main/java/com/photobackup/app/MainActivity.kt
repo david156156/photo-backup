@@ -257,10 +257,24 @@ class MainActivity : ComponentActivity() {
                 return@addButton
             }
             if (!ensureMediaPermissions()) return@addButton
-            val result = BackupRunner(applicationContext, app.settings, app.telegram).backupNow { step ->
+            val result = BackupRunner(applicationContext, app.settings, app.telegram, app.backupDb).backupNow { step ->
                 runOnUiThread { showStatus(step) }
             }
-            showStatus(backupResultText(result), isError = result.tooBig.isNotEmpty() || result.missing > 0)
+            showStatus(backupResultText(result), isError = result.tooBig.isNotEmpty() || result.warnings.isNotEmpty())
+        }
+
+        addText("סף איחוד (MB): כשהזיפים היומיים מגיעים יחד לגודל הזה, הם מתאחדים לזיפ אחד. רגיל: ${Settings.DEFAULT_THRESHOLD_MB}.")
+        val thresholdInput = addInput("MB", InputType.TYPE_CLASS_NUMBER).apply {
+            setText(app.settings.consolidateThresholdMb.toString())
+        }
+        addButton("שמור סף") {
+            val value = thresholdInput.text.toString().trim().toIntOrNull()
+            if (value == null || value !in 1..1800) {
+                showStatus("הסף צריך להיות מספר בין 1 ל-1800.", isError = true)
+                return@addButton
+            }
+            app.settings.consolidateThresholdMb = value
+            showStatus("נשמר: איחוד מ-${value}MB.")
         }
 
         addButton("התנתק מטלגרם") {
@@ -322,14 +336,17 @@ class MainActivity : ComponentActivity() {
 
     private fun backupResultText(result: BackupRunner.Result): String {
         val lines = ArrayList<String>()
-        lines += when {
-            result.zips > 0 -> "✅ נשלחו ${result.sentFiles} קבצים ב-${if (result.zips == 1) "זיפ אחד" else "${result.zips} זיפים"}."
-            result.tooBig.isEmpty() && result.missing == 0 -> "אין תמונות או סרטונים חדשים מאז ${backupStartText()}."
-            else -> "לא נשלח כלום."
+        val zipsText = if (result.zips == 1) "זיפ אחד" else "${result.zips} זיפים"
+        lines += when (result.outcome) {
+            BackupRunner.Outcome.NOTHING_NEW -> "אין תמונות או סרטונים חדשים."
+            BackupRunner.Outcome.DAILY -> "✅ זיפ יומי: ${result.sentFiles} קבצים חדשים ב-$zipsText."
+            BackupRunner.Outcome.CONSOLIDATED -> "✅ איחוד: ${result.sentFiles} קבצים ב-$zipsText מאוחד."
+            BackupRunner.Outcome.RELABELED -> "✅ הזיפ היומי היחיד שהמתין סומן כמאוחד (בלי להעלות שוב)."
         }
+        if (result.deletedZips > 0) lines += "🗑 נמחקו מהערוץ ${result.deletedZips} זיפים יומיים שאוחדו."
         if (!MediaPermissions.hasLocationAccess(this)) lines += "⚠️ אין הרשאה למיקום שבתמונות – הן גובו בלי מיקום."
         if (result.tooBig.isNotEmpty()) lines += "⚠️ גדולים מדי לטלגרם (לא גובו): ${result.tooBig.joinToString(", ")}"
-        if (result.missing > 0) lines += "⚠️ ${result.missing} קבצים נמחקו מהטלפון באמצע ולא גובו."
+        lines += result.warnings.map { "⚠️ $it" }
         return lines.joinToString("\n")
     }
 

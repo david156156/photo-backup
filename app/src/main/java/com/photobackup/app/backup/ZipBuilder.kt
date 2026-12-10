@@ -1,10 +1,12 @@
 package com.photobackup.app.backup
 
 import android.content.ContentResolver
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -14,34 +16,38 @@ import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** קובץ שייכנס לזיפ: השם בתוך הזיפ + הקובץ בגלריה */
-data class ZipSource(val name: String, val item: MediaItem, val captured: LocalDateTime)
+/**
+ * קובץ שייכנס לזיפ.
+ * המקור: הגלריה (uri), או קובץ שחולץ מזיפ יומי שבערוץ (extracted) – כשהקובץ כבר נמחק מהטלפון.
+ */
+data class ZipSource(
+    /** מזהה הקובץ בגלריה – המפתח במסד הנתונים */
+    val key: String,
+    /** השם בתוך הזיפ */
+    val name: String,
+    val captured: LocalDateTime,
+    val isVideo: Boolean,
+    val size: Long,
+    val uri: Uri?,
+    val extracted: File? = null,
+)
 
-/** יוצר זיפ שטוח מקבצי הגלריה, בלי דחיסה ובלי לטעון קבצים לזיכרון */
+/** יוצר זיפ שטוח, בלי דחיסה ובלי לטעון קבצים לזיכרון */
 class ZipBuilder(private val resolver: ContentResolver) {
 
-    data class Written(val images: Int, val videos: Int, val missing: Int) {
-        val files: Int get() = images + videos
-    }
-
     /**
-     * כותב את הקבצים ל-target. קובץ שנמחק מהגלריה בינתיים – מדלגים עליו ונספר ב-missing.
+     * כותב את הקבצים ל-target ומחזיר את אלה שנכתבו בפועל.
+     * קובץ שנמחק מהגלריה בינתיים – מדלגים עליו (הוא לא ברשימה שחוזרת).
      * keepLocation: לקרוא את הקובץ המקורי עם מיקום הצילום (דורש הרשאת ACCESS_MEDIA_LOCATION).
      */
-    fun write(sources: List<ZipSource>, target: File, keepLocation: Boolean): Written {
-        var images = 0
-        var videos = 0
-        var missing = 0
+    fun write(sources: List<ZipSource>, target: File, keepLocation: Boolean): List<ZipSource> {
+        val written = ArrayList<ZipSource>()
         val zone = ZoneId.systemDefault()
         ZipOutputStream(BufferedOutputStream(FileOutputStream(target), BUFFER)).use { zip ->
             // תמונות וסרטונים כבר דחוסים – דחיסה נוספת רק מאטה
             zip.setLevel(Deflater.NO_COMPRESSION)
             for (source in sources) {
-                val input = open(source.item, keepLocation)
-                if (input == null) {
-                    missing++
-                    continue
-                }
+                val input = open(source, keepLocation) ?: continue
                 input.use {
                     val entry = ZipEntry(source.name)
                     entry.time = source.captured.atZone(zone).toInstant().toEpochMilli()
@@ -49,16 +55,28 @@ class ZipBuilder(private val resolver: ContentResolver) {
                     it.copyTo(zip, BUFFER)
                     zip.closeEntry()
                 }
-                if (source.item.isVideo) videos++ else images++
+                written += source
             }
         }
-        return Written(images, videos, missing)
+        return written
     }
 
-    private fun open(item: MediaItem, keepLocation: Boolean): InputStream? {
+    /** האם הקובץ עדיין קיים בגלריה */
+    fun exists(uri: Uri): Boolean = try {
+        resolver.openInputStream(uri)?.close()
+        true
+    } catch (e: FileNotFoundException) {
+        false
+    } catch (e: SecurityException) {
+        false
+    }
+
+    private fun open(source: ZipSource, keepLocation: Boolean): InputStream? {
+        source.extracted?.let { return if (it.exists()) FileInputStream(it) else null }
+        val uri = source.uri ?: return null
         if (keepLocation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                return resolver.openInputStream(MediaStore.setRequireOriginal(item.uri))
+                return resolver.openInputStream(MediaStore.setRequireOriginal(uri))
             } catch (e: FileNotFoundException) {
                 return null
             } catch (e: SecurityException) {
@@ -68,7 +86,7 @@ class ZipBuilder(private val resolver: ContentResolver) {
             }
         }
         return try {
-            resolver.openInputStream(item.uri)
+            resolver.openInputStream(uri)
         } catch (e: FileNotFoundException) {
             null
         }
