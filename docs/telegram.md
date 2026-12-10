@@ -60,6 +60,12 @@
 - Release: `tdlib-13dc0eb122` → `tdlib.zip` (23MB): `tdlib/libs/arm64-v8a/libtdjni.so`,
   `tdlib/java/org/drinkless/tdlib/TdApi.java`, `Client.java`.
 
+## לקחים מהבדיקות בטלפון
+- **רשימת שיחות:** לא לסמוך על `GetChats` (לפי התיעוד: "לצורכי מידע בלבד"). בונים רשימה מ-`UpdateNewChat`,
+  ולחיפוש ערוץ – `SearchChatsOnServer` / `CheckChatInviteLink` / `SearchPublicChat`.
+- **לפני שליחה:** לטעון את הערוץ (`GetChat`, ואם נכשל `CreateSupergroupChat` לפי supergroupId). אחרת אחרי הפעלה
+  מחדש של האפליקציה `SendMessage` מחזיר `Chat not found`.
+
 ## מגבלות וזהירות
 - **Flood wait:** טלגרם יכול לבקש להמתין N שניות – ממתינים וממשיכים, לא מנסים לעקוף.
 - שימוש סביר (העלאה יומית לערוץ של עצמך) – לא אמור לעורר חסימה. לא שולחים הודעות לאנשים אחרים.
