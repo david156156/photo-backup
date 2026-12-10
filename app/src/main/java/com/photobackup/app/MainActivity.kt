@@ -1,0 +1,305 @@
+package com.photobackup.app
+
+import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.photobackup.app.telegram.TelegramException
+import com.photobackup.app.telegram.telegramErrorText
+import kotlinx.coroutines.launch
+import org.drinkless.tdlib.TdApi
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * מסך הניסוי (שלב 1ב): התחברות לחשבון טלגרם, בחירת ערוץ ושליחת קובץ ניסיון.
+ * המסך נבנה מקוד (בלי XML) – מסך אחד פשוט שמשתנה לפי מצב ההתחברות.
+ */
+class MainActivity : ComponentActivity() {
+
+    private val app get() = application as App
+
+    private lateinit var content: LinearLayout
+    private lateinit var statusText: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            val padding = dp(20)
+            setPadding(padding, padding, padding, padding)
+        }
+        column.addView(TextView(this).apply {
+            text = "גיבוי תמונות – ניסוי"
+            textSize = 22f
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        statusText = TextView(this).apply {
+            textSize = 15f
+            setPadding(0, dp(16), 0, 0)
+        }
+        column.addView(content)
+        column.addView(statusText)
+
+        val scroll = ScrollView(this).apply { addView(column) }
+        applySystemInsets(scroll)
+        setContentView(scroll)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { app.telegram.authState.collect { render(it) } }
+                launch {
+                    app.telegram.startupError.collect { message ->
+                        if (message != null) showStatus(telegramErrorText(TelegramException(400, message)), isError = true)
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- מסכים לפי מצב ההתחברות ----
+
+    private fun render(state: TdApi.AuthorizationState?) {
+        content.removeAllViews()
+        when (state) {
+            null -> addText("מתחבר לטלגרם…")
+            is TdApi.AuthorizationStateWaitTdlibParameters ->
+                if (app.settings.apiCredentials() == null) renderApiCredentialsForm() else addText("מפעיל את טלגרם…")
+            is TdApi.AuthorizationStateWaitPhoneNumber -> renderPhoneForm()
+            is TdApi.AuthorizationStateWaitCode -> renderCodeForm()
+            is TdApi.AuthorizationStateWaitPassword -> renderPasswordForm(state.passwordHint)
+            is TdApi.AuthorizationStateReady -> renderReady()
+            is TdApi.AuthorizationStateLoggingOut,
+            is TdApi.AuthorizationStateClosing,
+            is TdApi.AuthorizationStateClosed -> addText("מתנתק…")
+            else -> addText("מצב התחברות שלא נתמך בניסוי: ${state.javaClass.simpleName}")
+        }
+    }
+
+    private fun renderApiCredentialsForm() {
+        addText("שלב 1 מתוך 3: הפרטים מ-my.telegram.org → API development tools.")
+        val apiIdInput = addInput("api_id", InputType.TYPE_CLASS_NUMBER)
+        val apiHashInput = addInput("api_hash", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+        addButton("המשך") {
+            val apiId = Validation.apiId(apiIdInput.text.toString())
+            val apiHash = Validation.apiHash(apiHashInput.text.toString())
+            if (apiId == null || apiHash == null) {
+                showStatus("api_id צריך להיות מספר, ו-api_hash – 32 תווים (ספרות ואותיות a-f).", isError = true)
+                return@addButton
+            }
+            showStatus("")
+            app.telegram.submitApiCredentials(Settings.ApiCredentials(apiId, apiHash))
+        }
+    }
+
+    private fun renderPhoneForm() {
+        addText("שלב 2 מתוך 3: מספר הטלפון של חשבון הטלגרם.")
+        val phoneInput = addInput("למשל 050-1234567", InputType.TYPE_CLASS_PHONE)
+        addButton("שלח לי קוד") {
+            val phone = Validation.phoneNumber(phoneInput.text.toString())
+            if (phone == null) {
+                showStatus("מספר הטלפון לא תקין.", isError = true)
+                return@addButton
+            }
+            showStatus("שולח…")
+            app.telegram.submitPhoneNumber(phone)
+            showStatus("")
+        }
+    }
+
+    private fun renderCodeForm() {
+        addText("שלב 3 מתוך 3: הקוד שקיבלת (בדרך כלל בהודעה מטלגרם עצמו, באפליקציה).")
+        val codeInput = addInput("קוד", InputType.TYPE_CLASS_NUMBER)
+        addButton("התחבר") {
+            val code = Validation.loginCode(codeInput.text.toString())
+            if (code == null) {
+                showStatus("הקוד צריך להיות 4–8 ספרות.", isError = true)
+                return@addButton
+            }
+            showStatus("בודק…")
+            app.telegram.submitCode(code)
+            showStatus("")
+        }
+    }
+
+    private fun renderPasswordForm(hint: String) {
+        addText("לחשבון יש אימות דו-שלבי. הזן את הסיסמה" + if (hint.isNotBlank()) " (רמז: $hint)." else ".")
+        val passwordInput = addInput("סיסמה", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        addButton("התחבר") {
+            val password = passwordInput.text.toString()
+            if (password.isEmpty()) {
+                showStatus("הזן סיסמה.", isError = true)
+                return@addButton
+            }
+            showStatus("בודק…")
+            app.telegram.submitPassword(password)
+            showStatus("")
+        }
+    }
+
+    private fun renderReady() {
+        val who = addText("✅ מחובר לטלגרם.")
+        lifecycleScope.launch {
+            try {
+                val me = app.telegram.me()
+                val name = listOf(me.firstName, me.lastName).filter { it.isNotBlank() }.joinToString(" ")
+                who.text = "✅ מחובר בתור $name"
+            } catch (e: Exception) {
+                // השם רק לתצוגה – לא נורא אם לא נטען
+            }
+        }
+
+        val channelText = addText(channelLabel())
+        val channelList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        addButton("טען את הערוצים שלי") {
+            showStatus("טוען ערוצים…")
+            val channels = app.telegram.adminChannels()
+            channelList.removeAllViews()
+            if (channels.isEmpty()) {
+                showStatus("לא נמצאו ערוצים שאתה מנהל בהם עם הרשאת פרסום.", isError = true)
+                return@addButton
+            }
+            showStatus("בחר ערוץ:")
+            for (channel in channels) {
+                channelList.addView(Button(this).apply {
+                    text = channel.title
+                    isAllCaps = false
+                    setOnClickListener {
+                        app.settings.channelId = channel.id
+                        app.settings.channelTitle = channel.title
+                        channelText.text = channelLabel()
+                        channelList.removeAllViews()
+                        showStatus("נבחר: ${channel.title}")
+                    }
+                })
+            }
+        }
+        content.addView(channelList)
+
+        addButton("שלח קובץ ניסיון לערוץ") {
+            val chatId = app.settings.channelId
+            if (chatId == 0L) {
+                showStatus("קודם בחר ערוץ.", isError = true)
+                return@addButton
+            }
+            showStatus("שולח…")
+            val file = createTestFile()
+            try {
+                app.telegram.sendDocument(chatId, file, "🧪 קובץ ניסיון מאפליקציית גיבוי התמונות")
+                showStatus("✅ נשלח בהצלחה לערוץ \"${app.settings.channelTitle}\"!")
+            } finally {
+                file.delete()
+            }
+        }
+
+        addButton("התנתק מטלגרם") {
+            AlertDialog.Builder(this)
+                .setMessage("להתנתק מחשבון הטלגרם באפליקציה הזו?")
+                .setPositiveButton("התנתק") { _, _ ->
+                    lifecycleScope.launch {
+                        try {
+                            app.telegram.logOut()
+                        } catch (e: Exception) {
+                            showStatus(telegramErrorText(e), isError = true)
+                        }
+                    }
+                }
+                .setNegativeButton("ביטול", null)
+                .show()
+        }
+    }
+
+    private fun channelLabel(): String {
+        val title = app.settings.channelTitle
+        return if (app.settings.channelId != 0L && title.isNotBlank()) "ערוץ הגיבוי: $title" else "ערוץ הגיבוי: עוד לא נבחר"
+    }
+
+    private fun createTestFile(): File {
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
+        val file = File(cacheDir, "test_$stamp.txt")
+        file.writeText("קובץ ניסיון מאפליקציית גיבוי התמונות\n$stamp\n")
+        return file
+    }
+
+    // ---- עזרי תצוגה ----
+
+    private fun addText(text: String): TextView {
+        val view = TextView(this).apply {
+            this.text = text
+            textSize = 16f
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        content.addView(view)
+        return view
+    }
+
+    private fun addInput(hint: String, inputType: Int): EditText {
+        val view = EditText(this).apply {
+            this.hint = hint
+            this.inputType = inputType
+            // מספרים וקודים נכתבים משמאל לימין
+            textDirection = View.TEXT_DIRECTION_LTR
+        }
+        content.addView(view)
+        return view
+    }
+
+    /** כפתור שמריץ פעולה ברקע: מנוטרל בזמן הריצה, ושגיאה מוצגת בעברית */
+    private fun addButton(label: String, action: suspend () -> Unit): Button {
+        val button = Button(this).apply {
+            text = label
+            isAllCaps = false
+        }
+        button.setOnClickListener {
+            button.isEnabled = false
+            lifecycleScope.launch {
+                try {
+                    action()
+                } catch (e: Exception) {
+                    showStatus(telegramErrorText(e), isError = true)
+                } finally {
+                    button.isEnabled = true
+                }
+            }
+        }
+        content.addView(button)
+        return button
+    }
+
+    private fun showStatus(text: String, isError: Boolean = false) {
+        statusText.text = text
+        statusText.setTextColor(if (isError) Color.rgb(176, 0, 32) else Color.rgb(33, 33, 33))
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /** באנדרואיד 15+ האפליקציה מצוירת מתחת לשורת המצב ולמקלדת – מוסיפים ריווח בהתאם */
+    private fun applySystemInsets(view: View) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            view.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        }
+    }
+}

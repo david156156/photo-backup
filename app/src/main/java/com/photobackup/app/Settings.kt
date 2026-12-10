@@ -1,0 +1,46 @@
+package com.photobackup.app
+
+import android.content.Context
+
+/**
+ * הגדרות שנשמרות בטלפון, באחסון הפרטי של האפליקציה (allowBackup=false במניפסט).
+ * api_id/api_hash לא סודיים כמו החיבור עצמו (שנשמר בתיקיית TDLib), ולכן נשמרים כאן כרגיל.
+ */
+class Settings(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    data class ApiCredentials(val apiId: Int, val apiHash: String)
+
+    fun apiCredentials(): ApiCredentials? {
+        val apiId = prefs.getInt(KEY_API_ID, 0)
+        val apiHash = prefs.getString(KEY_API_HASH, null)
+        return if (apiId > 0 && !apiHash.isNullOrBlank()) ApiCredentials(apiId, apiHash) else null
+    }
+
+    fun saveApiCredentials(credentials: ApiCredentials) {
+        prefs.edit()
+            .putInt(KEY_API_ID, credentials.apiId)
+            .putString(KEY_API_HASH, credentials.apiHash)
+            .apply()
+    }
+
+    fun clearApiCredentials() {
+        prefs.edit().remove(KEY_API_ID).remove(KEY_API_HASH).apply()
+    }
+
+    /** הערוץ שאליו מגבים. 0 = עוד לא נבחר */
+    var channelId: Long
+        get() = prefs.getLong(KEY_CHANNEL_ID, 0L)
+        set(value) = prefs.edit().putLong(KEY_CHANNEL_ID, value).apply()
+
+    var channelTitle: String
+        get() = prefs.getString(KEY_CHANNEL_TITLE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CHANNEL_TITLE, value).apply()
+
+    private companion object {
+        const val KEY_API_ID = "apiId"
+        const val KEY_API_HASH = "apiHash"
+        const val KEY_CHANNEL_ID = "channelId"
+        const val KEY_CHANNEL_TITLE = "channelTitle"
+    }
+}

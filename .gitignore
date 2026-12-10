@@ -6,6 +6,11 @@ local.properties
 *.aab
 *.keystore
 *.jks
+*.p12
+password.txt
+
+# TDLib – מורד מה-Release בזמן הבנייה
+/tdlib/
 
 # IDE
 .idea/

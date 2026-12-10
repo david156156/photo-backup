@@ -1,0 +1,81 @@
+# בניית האפליקציה: מוריד את TDLib המוכנה (Release של build-tdlib.yml), מריץ בדיקות ובונה APK חתום.
+# ה-APK מתפרסם ב-Release קבוע בשם "app" – משם מורידים אותו לטלפון.
+name: Build App
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: build-app
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  TDLIB_TAG: tdlib-13dc0eb122
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Download TDLib
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TDLIB_TAG" --repo "${{ github.repository }}" --pattern tdlib.zip
+          unzip -q tdlib.zip -x 'tdlib/javadoc/*'
+          rm tdlib.zip
+          ls -R tdlib/libs
+
+      - name: Version
+        id: v
+        run: |
+          COUNT=$(git rev-list --count HEAD)
+          echo "code=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "name=0.1.$COUNT" >> "$GITHUB_OUTPUT"
+
+      - name: Tests
+        run: gradle --no-daemon testReleaseUnitTest
+
+      - name: Build APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          APP_VERSION_CODE: ${{ steps.v.outputs.code }}
+          APP_VERSION_NAME: ${{ steps.v.outputs.name }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/photobackup.p12"
+          export KEYSTORE_PATH="$RUNNER_TEMP/photobackup.p12"
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk photo-backup.apk
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.name }}
+        run: |
+          gh release delete app --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh release create app photo-backup.apk \
+            --repo "${{ github.repository }}" \
+            --title "האפליקציה – גרסה $VERSION" \
+            --notes "גרסה $VERSION. להתקנה: להוריד את photo-backup.apk בטלפון ולפתוח."

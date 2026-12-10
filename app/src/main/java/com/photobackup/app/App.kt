@@ -1,0 +1,18 @@
+package com.photobackup.app
+
+import android.app.Application
+import com.photobackup.app.telegram.TelegramClient
+
+/** מחזיק מופע יחיד של ההגדרות ושל החיבור לטלגרם, כדי שלא ייווצר חיבור חדש בכל סיבוב מסך */
+class App : Application() {
+    lateinit var settings: Settings
+        private set
+    lateinit var telegram: TelegramClient
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        settings = Settings(this)
+        telegram = TelegramClient(this, settings)
+    }
+}
