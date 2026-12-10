@@ -1,7 +1,9 @@
 package com.photobackup.app
 
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -14,17 +16,25 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.photobackup.app.backup.BackupException
+import com.photobackup.app.backup.BackupRunner
+import com.photobackup.app.backup.MediaPermissions
 import com.photobackup.app.telegram.Channel
 import com.photobackup.app.telegram.ChannelLinks
 import com.photobackup.app.telegram.TelegramException
 import com.photobackup.app.telegram.telegramErrorText
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
@@ -238,6 +248,19 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        addText("גיבוי: כל מה שצולם במצלמה מאז ${backupStartText()}.")
+        addButton("גבה עכשיו") {
+            if (app.settings.channelId == 0L) {
+                showStatus("קודם בחר ערוץ.", isError = true)
+                return@addButton
+            }
+            if (!ensureMediaPermissions()) return@addButton
+            val result = BackupRunner(applicationContext, app.settings, app.telegram).backupNow { step ->
+                runOnUiThread { showStatus(step) }
+            }
+            showStatus(backupResultText(result), isError = result.tooBig.isNotEmpty() || result.missing > 0)
+        }
+
         addButton("התנתק מטלגרם") {
             AlertDialog.Builder(this)
                 .setMessage("להתנתק מחשבון הטלגרם באפליקציה הזו?")
@@ -253,6 +276,59 @@ class MainActivity : ComponentActivity() {
                 .setNegativeButton("ביטול", null)
                 .show()
         }
+    }
+
+    // ---- הרשאות וגיבוי ----
+
+    private var permissionResult: CompletableDeferred<Unit>? = null
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            permissionResult?.complete(Unit)
+        }
+
+    /** מבקש גישה לתמונות ולסרטונים אם צריך. false = אין גישה מלאה (ההסבר כבר מוצג) */
+    private suspend fun ensureMediaPermissions(): Boolean {
+        if (!MediaPermissions.hasFullAccess(this) || !MediaPermissions.hasLocationAccess(this)) {
+            val waiting = CompletableDeferred<Unit>()
+            permissionResult = waiting
+            permissionLauncher.launch(MediaPermissions.toRequest())
+            waiting.await()
+        }
+        if (MediaPermissions.hasFullAccess(this)) return true
+        val message = if (MediaPermissions.hasOnlySelectedAccess(this)) {
+            "בחרת \"תמונות נבחרות\". כדי לגבות הכל צריך \"אפשר הכל\": הגדרות → הרשאות → תמונות וסרטונים."
+        } else {
+            "בלי גישה לתמונות ולסרטונים אי אפשר לגבות. אפשר לאשר בהגדרות האפליקציה → הרשאות."
+        }
+        showStatus(message, isError = true)
+        AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton("פתח הגדרות") { _, _ ->
+                startActivity(
+                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+                )
+            }
+            .setNegativeButton("ביטול", null)
+            .show()
+        return false
+    }
+
+    private fun backupStartText(): String {
+        val start = Instant.ofEpochSecond(app.settings.backupStartSeconds).atZone(ZoneId.systemDefault())
+        return DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm", Locale.US).format(start)
+    }
+
+    private fun backupResultText(result: BackupRunner.Result): String {
+        val lines = ArrayList<String>()
+        lines += when {
+            result.zips > 0 -> "✅ נשלחו ${result.sentFiles} קבצים ב-${if (result.zips == 1) "זיפ אחד" else "${result.zips} זיפים"}."
+            result.tooBig.isEmpty() && result.missing == 0 -> "אין תמונות או סרטונים חדשים מאז ${backupStartText()}."
+            else -> "לא נשלח כלום."
+        }
+        if (!MediaPermissions.hasLocationAccess(this)) lines += "⚠️ אין הרשאה למיקום שבתמונות – הן גובו בלי מיקום."
+        if (result.tooBig.isNotEmpty()) lines += "⚠️ גדולים מדי לטלגרם (לא גובו): ${result.tooBig.joinToString(", ")}"
+        if (result.missing > 0) lines += "⚠️ ${result.missing} קבצים נמחקו מהטלפון באמצע ולא גובו."
+        return lines.joinToString("\n")
     }
 
     private fun channelLabel(): String {
@@ -301,6 +377,8 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 try {
                     action()
+                } catch (e: BackupException) {
+                    showStatus(e.message ?: "הגיבוי נכשל.", isError = true)
                 } catch (e: Exception) {
                     showStatus(telegramErrorText(e), isError = true)
                 } finally {

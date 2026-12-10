@@ -3,6 +3,16 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- קריאת תמונות וסרטונים: אנדרואיד 13+ / ישנים יותר -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- בלי זה אנדרואיד מוחק את מיקום הצילום מהתמונות שהאפליקציה קוראת -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+
     <!-- allowBackup=false: תיקיית TDLib מחזיקה את החיבור לחשבון – אסור שתועתק לגיבוי של המערכת -->
     <application
         android:name=".App"

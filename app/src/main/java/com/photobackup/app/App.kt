@@ -13,6 +13,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         settings = Settings(this)
+        // קובע את נקודת ההתחלה של הגיבוי בהפעלה הראשונה (אם עוד לא נקבעה)
+        settings.backupStartSeconds
         telegram = TelegramClient(this, settings)
     }
 }

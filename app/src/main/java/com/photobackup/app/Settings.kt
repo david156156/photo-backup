@@ -37,7 +37,21 @@ class Settings(context: Context) {
         get() = prefs.getString(KEY_CHANNEL_TITLE, "") ?: ""
         set(value) = prefs.edit().putString(KEY_CHANNEL_TITLE, value).apply()
 
+    /**
+     * מאיזה רגע מגבים (שניות מאז 1970): נקבע בפעם הראשונה שהאפליקציה רצה עם הגיבוי,
+     * ומה שנוסף לגלריה לפני כן לא מגובה (החלטת המשתמש, docs/architecture.md)
+     */
+    val backupStartSeconds: Long
+        get() {
+            val saved = prefs.getLong(KEY_BACKUP_START, 0L)
+            if (saved > 0L) return saved
+            val now = System.currentTimeMillis() / 1000
+            prefs.edit().putLong(KEY_BACKUP_START, now).apply()
+            return now
+        }
+
     private companion object {
+        const val KEY_BACKUP_START = "backupStartSeconds"
         const val KEY_API_ID = "apiId"
         const val KEY_API_HASH = "apiHash"
         const val KEY_CHANNEL_ID = "channelId"
