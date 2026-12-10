@@ -19,6 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
+      # הבנייה של TDLib צורכת הרבה זיכרון. בהרצה הראשונה (10.12.2026) המחשב של GitHub קרס באמצע
+      # בלי לשמור יומן – סימן מובהק לחוסר זיכרון. לכן: זיכרון וירטואלי נוסף + הגבלת מספר הקבצים שנבנים במקביל
+      - name: Add swap
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile /swapfile || true
+          sudo fallocate -l 16G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
       - name: Install tools
         run: |
           sudo apt-get update
@@ -52,6 +64,8 @@ jobs:
       # ממשק Java, רק arm64-v8a (טלפון שיאומי 64 ביט). שאר הפרמטרים – ברירת המחדל של הסקריפט
       - name: Build TDLib
         working-directory: td/example/android
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
         run: ./build-tdlib.sh '' '' '' '' 'Java' '' 'arm64-v8a'
 
       - name: Publish release
