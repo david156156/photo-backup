@@ -23,6 +23,21 @@
 - **java.util.zip** – יצירת הזיפ (בלי ספריות נוספות).
 - בניית ה-APK ב-**GitHub Actions** (אין Android Studio במחשב), כמו בפרויקט המתכונים.
 
+## בנייה והתקנה
+- **המאגר ציבורי** (`david156156/photo-backup`) – אסור להכניס אליו סודות או פרטים אישיים.
+  `git config user.email` בפרויקט = כתובת ה-noreply של GitHub.
+- `build-app.yml` – רץ בכל push ל-main (חוץ משינויי תיעוד): בדיקות יחידה + APK חתום → Release בשם `app`.
+  להתקנה בטלפון: https://github.com/david156156/photo-backup/releases/tag/app
+- `build-tdlib.yml` – ידני בלבד, רק לעדכון גרסת TDLib (כ-20 דק'). אחריו לעדכן את `TDLIB_TAG` ב-`build-app.yml`.
+- מפתח החתימה: בסודות GitHub (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`). עותק גיבוי אצל המשתמש, מחוץ למאגר.
+  בלי אותו מפתח אי אפשר לעדכן את האפליקציה בטלפון.
+- אין Android SDK במחשב – הכל נבנה בענן. בדיקות: `gradle testReleaseUnitTest`.
+
+## מבנה הקוד
+- `app/src/main/java/com/photobackup/app/` – `MainActivity` (מסך), `App` (מופעים יחידים), `Settings`, `Validation`.
+- `.../telegram/` – `TelegramClient` (עטיפה ל-TDLib), `TelegramErrors` (שגיאות בעברית).
+- `tdlib/` – לא במאגר; מורד מה-Release בזמן הבנייה.
+
 ## חוקי ברזל לעבודה בפרויקט
 1. **תוכנית לפני קוד:** להציג תוכנית, מבנה קבצים וזרימת נתונים, ולחכות לאישור לפני כתיבת קוד.
 2. **שאלות במקום הנחות:** אם משהו לא ברור ב-100% – לשאול שאלה ממוקדת.
