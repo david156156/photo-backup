@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
             setPadding(padding, padding, padding, padding)
         }
         column.addView(TextView(this).apply {
-            text = "גיבוי תמונות – ניסוי"
+            text = "גיבוי תמונות"
             textSize = 22f
             setTypeface(typeface, Typeface.BOLD)
         })
@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
             is TdApi.AuthorizationStateLoggingOut,
             is TdApi.AuthorizationStateClosing,
             is TdApi.AuthorizationStateClosed -> addText("מתנתק…")
-            else -> addText("מצב התחברות שלא נתמך בניסוי: ${state.javaClass.simpleName}")
+            else -> addText("מצב התחברות לא מוכר: ${state.javaClass.simpleName}")
         }
     }
 
@@ -174,6 +174,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** האם אזור "הגדרות" פתוח (נשמר רק כל עוד המסך פתוח) */
+    private var settingsOpen = false
+
     private fun renderReady() {
         val who = addText("✅ מחובר לטלגרם.")
         lifecycleScope.launch {
@@ -185,8 +188,136 @@ class MainActivity : ComponentActivity() {
                 // השם רק לתצוגה – לא נורא אם לא נטען
             }
         }
+        addText(channelLabel())
 
-        val channelText = addText(channelLabel())
+        val needsChannel = app.settings.channelId == 0L
+        if (needsChannel) {
+            // בלי ערוץ אין מה לגבות – בחירת הערוץ היא הדבר הראשון במסך
+            addText("כדי להתחיל, בחר את ערוץ הגיבוי.")
+            renderChannelPicker()
+        } else {
+            renderBackupStatus()
+            renderBackupNowButton()
+            renderSetupWarnings()
+        }
+
+        addButton(if (settingsOpen) "הגדרות ▴" else "הגדרות ▾") {
+            settingsOpen = !settingsOpen
+            render(app.telegram.authState.value)
+        }
+        if (settingsOpen) renderSettings(needsChannel)
+    }
+
+    // ---- המסך הראשי ----
+
+    private fun renderBackupStatus() {
+        addText("גיבוי אוטומטי: כל לילה בסביבות 02:00.")
+        val nextText = addText("הבא: בודק…")
+        lifecycleScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                try {
+                    BackupWorker.nextRunAt(applicationContext)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            nextText.text = "הבא: " + (next?.let { formatTime(it) } ?: "לא ידוע")
+        }
+
+        val lastAt = app.settings.lastAutoAt
+        if (lastAt > 0) {
+            val ok = app.settings.lastAutoOk
+            val icon = if (ok) "" else "⚠️ "
+            addText("${icon}האחרון (${formatTime(lastAt)}):\n${app.settings.lastAutoText}").apply {
+                if (!ok) setTextColor(Color.rgb(176, 0, 32))
+            }
+        } else {
+            addText("האחרון: עוד לא רץ גיבוי אוטומטי.")
+        }
+    }
+
+    private fun renderBackupNowButton() {
+        addButton("גבה עכשיו") {
+            if (app.settings.channelId == 0L) {
+                showStatus("קודם בחר ערוץ.", isError = true)
+                return@addButton
+            }
+            if (!ensureMediaPermissions()) return@addButton
+            val result = BackupRunner(applicationContext, app.settings, app.telegram, app.backupDb).backupNow { step ->
+                runOnUiThread { showStatus(step) }
+            }
+            showStatus(backupResultText(result), isError = result.tooBig.isNotEmpty() || result.warnings.isNotEmpty())
+        }
+    }
+
+    /** מוצג במסך הראשי רק כשחסרה הגדרה שבלעדיה הגיבוי בלילה עלול לא לרוץ או לא להתריע */
+    private fun renderSetupWarnings() {
+        if (!isIgnoringBatteryOptimizations()) {
+            addButton("⚠️ כדי שהגיבוי ירוץ בלילה: סוללה ללא הגבלות") { openBatterySettings() }
+        }
+        if (!BackupNotifications.canNotify(this)) {
+            addButton("⚠️ לאפשר התראות (כדי לדעת כשמשהו לא עובד)") { requestNotificationPermission() }
+        }
+    }
+
+    // ---- הגדרות ----
+
+    private fun renderSettings(needsChannel: Boolean) {
+        if (!needsChannel) {
+            addSectionTitle("ערוץ הגיבוי")
+            renderChannelPicker()
+            addButton("שלח קובץ ניסיון לערוץ") { sendTestFile() }
+        }
+
+        addSectionTitle("איחוד")
+        addText("כשהזיפים היומיים מגיעים יחד לגודל הזה (MB), הם מתאחדים לזיפ אחד. רגיל: ${Settings.DEFAULT_THRESHOLD_MB}.")
+        val thresholdInput = addInput("MB", InputType.TYPE_CLASS_NUMBER).apply {
+            setText(app.settings.consolidateThresholdMb.toString())
+        }
+        addButton("שמור סף") {
+            val value = thresholdInput.text.toString().trim().toIntOrNull()
+            if (value == null || value !in 1..1800) {
+                showStatus("הסף צריך להיות מספר בין 1 ל-1800.", isError = true)
+                return@addButton
+            }
+            app.settings.consolidateThresholdMb = value
+            showStatus("נשמר: איחוד מ-${value}MB.")
+        }
+
+        addSectionTitle("שיאומי וגיבוי בלילה")
+        addButton(if (isIgnoringBatteryOptimizations()) "✅ סוללה: ללא הגבלות" else "סוללה: ללא הגבלות") {
+            openBatterySettings()
+        }
+        addButton("הפעלה אוטומטית (Autostart)") { openAutostartSettings() }
+        if (!BackupNotifications.canNotify(this)) {
+            addButton("לאפשר התראות") { requestNotificationPermission() }
+        }
+        addButton("בדיקה: הרץ גיבוי אוטומטי בעוד דקה") {
+            BackupWorker.runTestSoon(applicationContext)
+            showStatus("נקבע. סגור את האפליקציה (החלק אותה מהרשימה) ובעוד דקה-שתיים אמורה להופיע התראה \"מגבה תמונות\". אחר כך פתח שוב ובדוק את \"האחרון\".")
+        }
+
+        addSectionTitle("חשבון")
+        addText("מגבה כל מה שצולם במצלמה מאז ${backupStartText()}.")
+        addButton("התנתק מטלגרם") {
+            AlertDialog.Builder(this)
+                .setMessage("להתנתק מחשבון הטלגרם באפליקציה הזו? הגיבוי האוטומטי יפסיק עד שתתחבר שוב.")
+                .setPositiveButton("התנתק") { _, _ ->
+                    lifecycleScope.launch {
+                        try {
+                            app.telegram.logOut()
+                        } catch (e: Exception) {
+                            showStatus(telegramErrorText(e), isError = true)
+                        }
+                    }
+                }
+                .setNegativeButton("ביטול", null)
+                .show()
+        }
+    }
+
+    /** חיפוש ערוץ (שם / קישור) או טעינת כל הערוצים, ובחירה. אחרי בחירה המסך נבנה מחדש */
+    private fun renderChannelPicker() {
         val channelList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         fun showChannelChoices(channels: List<Channel>) {
@@ -200,9 +331,8 @@ class MainActivity : ComponentActivity() {
                         app.settings.channelId = channel.id
                         app.settings.channelTitle = channel.title
                         app.settings.channelSupergroupId = channel.supergroupId
-                        channelText.text = channelLabel()
-                        channelList.removeAllViews()
                         showStatus("נבחר: ${channel.title}")
+                        render(app.telegram.authState.value)
                     }
                 })
             }
@@ -239,67 +369,22 @@ class MainActivity : ComponentActivity() {
             showStatus("בחר ערוץ (נבדקו ${app.telegram.knownChatCount} שיחות):")
         }
         content.addView(channelList)
+    }
 
-        addButton("שלח קובץ ניסיון לערוץ") {
-            val chatId = app.settings.channelId
-            if (chatId == 0L) {
-                showStatus("קודם בחר ערוץ.", isError = true)
-                return@addButton
-            }
-            showStatus("שולח…")
-            app.telegram.openChannel(chatId, app.settings.channelSupergroupId)
-            val file = createTestFile()
-            try {
-                app.telegram.sendDocument(chatId, file, "🧪 קובץ ניסיון מאפליקציית גיבוי התמונות")
-                showStatus("✅ נשלח בהצלחה לערוץ \"${app.settings.channelTitle}\"!")
-            } finally {
-                file.delete()
-            }
+    private suspend fun sendTestFile() {
+        val chatId = app.settings.channelId
+        if (chatId == 0L) {
+            showStatus("קודם בחר ערוץ.", isError = true)
+            return
         }
-
-        addText("גיבוי: כל מה שצולם במצלמה מאז ${backupStartText()}.")
-        addButton("גבה עכשיו") {
-            if (app.settings.channelId == 0L) {
-                showStatus("קודם בחר ערוץ.", isError = true)
-                return@addButton
-            }
-            if (!ensureMediaPermissions()) return@addButton
-            val result = BackupRunner(applicationContext, app.settings, app.telegram, app.backupDb).backupNow { step ->
-                runOnUiThread { showStatus(step) }
-            }
-            showStatus(backupResultText(result), isError = result.tooBig.isNotEmpty() || result.warnings.isNotEmpty())
-        }
-
-        renderAutoBackupSection()
-
-        addText("סף איחוד (MB): כשהזיפים היומיים מגיעים יחד לגודל הזה, הם מתאחדים לזיפ אחד. רגיל: ${Settings.DEFAULT_THRESHOLD_MB}.")
-        val thresholdInput = addInput("MB", InputType.TYPE_CLASS_NUMBER).apply {
-            setText(app.settings.consolidateThresholdMb.toString())
-        }
-        addButton("שמור סף") {
-            val value = thresholdInput.text.toString().trim().toIntOrNull()
-            if (value == null || value !in 1..1800) {
-                showStatus("הסף צריך להיות מספר בין 1 ל-1800.", isError = true)
-                return@addButton
-            }
-            app.settings.consolidateThresholdMb = value
-            showStatus("נשמר: איחוד מ-${value}MB.")
-        }
-
-        addButton("התנתק מטלגרם") {
-            AlertDialog.Builder(this)
-                .setMessage("להתנתק מחשבון הטלגרם באפליקציה הזו?")
-                .setPositiveButton("התנתק") { _, _ ->
-                    lifecycleScope.launch {
-                        try {
-                            app.telegram.logOut()
-                        } catch (e: Exception) {
-                            showStatus(telegramErrorText(e), isError = true)
-                        }
-                    }
-                }
-                .setNegativeButton("ביטול", null)
-                .show()
+        showStatus("שולח…")
+        app.telegram.openChannel(chatId, app.settings.channelSupergroupId)
+        val file = createTestFile()
+        try {
+            app.telegram.sendDocument(chatId, file, "🧪 קובץ ניסיון מאפליקציית גיבוי התמונות")
+            showStatus("✅ נשלח בהצלחה לערוץ \"${app.settings.channelTitle}\"!")
+        } finally {
+            file.delete()
         }
     }
 
@@ -348,63 +433,24 @@ class MainActivity : ComponentActivity() {
         return result.summary() + location
     }
 
-    // ---- גיבוי אוטומטי ----
+    // ---- הגדרות מערכת (סוללה, Autostart, התראות) ----
 
-    private fun renderAutoBackupSection() {
-        addText("גיבוי אוטומטי: כל לילה בסביבות 02:00 (אנדרואיד עשוי לאחר קצת כדי לחסוך בסוללה).")
-        val nextText = addText("ההרצה הבאה: בודק…")
-        lifecycleScope.launch {
-            val next = withContext(Dispatchers.IO) {
-                try {
-                    BackupWorker.nextRunAt(applicationContext)
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            nextText.text = "ההרצה הבאה: " + (next?.let { formatTime(it) } ?: "לא ידוע")
-        }
-
-        val lastAt = app.settings.lastAutoAt
-        if (lastAt > 0) {
-            val icon = if (app.settings.lastAutoOk) "" else "⚠️ "
-            addText("$icon האחרונה (${formatTime(lastAt)}):\n${app.settings.lastAutoText}").apply {
-                if (!app.settings.lastAutoOk) setTextColor(Color.rgb(176, 0, 32))
-            }
-        } else {
-            addText("עוד לא רץ גיבוי אוטומטי.")
-        }
-
-        addButton("בדיקה: הרץ גיבוי אוטומטי בעוד דקה") {
-            BackupWorker.runTestSoon(applicationContext)
-            showStatus("נקבע. סגור את האפליקציה (החלק אותה מהרשימה) ובעוד דקה-שתיים אמורה להופיע התראה \"מגבה תמונות\". אחר כך פתח שוב ובדוק את \"האחרונה\".")
-        }
-
-        addText("כדי ששיאומי לא יעצור את הגיבוי בלילה:")
-        val power = getSystemService(PowerManager::class.java)
-        val ignoring = power?.isIgnoringBatteryOptimizations(packageName) == true
-        addButton(if (ignoring) "✅ סוללה: ללא הגבלות" else "1. סוללה: ללא הגבלות") {
-            openBatterySettings()
-        }
-        addButton("2. הפעלה אוטומטית (Autostart)") {
-            openAutostartSettings()
-        }
-        if (!BackupNotifications.canNotify(this)) {
-            addButton("3. לאפשר התראות (כדי לדעת כשמשהו לא עובד)") {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
-        }
-    }
+    private fun isIgnoringBatteryOptimizations(): Boolean =
+        getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             render(app.telegram.authState.value)
         }
 
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     private fun openBatterySettings() {
-        val power = getSystemService(PowerManager::class.java)
-        if (power?.isIgnoringBatteryOptimizations(packageName) == true) {
+        if (isIgnoringBatteryOptimizations()) {
             // כבר מאושר – פותחים את הגדרות האפליקציה לבדיקה
             openAppSettings()
             return
@@ -465,6 +511,15 @@ class MainActivity : ComponentActivity() {
         }
         content.addView(view)
         return view
+    }
+
+    private fun addSectionTitle(title: String) {
+        content.addView(TextView(this).apply {
+            text = title
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(24), 0, 0)
+        })
     }
 
     private fun addInput(hint: String, inputType: Int): EditText {

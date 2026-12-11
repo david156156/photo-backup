@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import com.photobackup.app.MainActivity
+import com.photobackup.app.R
 
 /** התראות: "מגבה…" בזמן גיבוי אוטומטי, והתראה כשהגיבוי האוטומטי צריך משהו מהמשתמש */
 object BackupNotifications {
@@ -31,7 +32,7 @@ object BackupNotifications {
 
     fun progress(context: Context, text: String): Notification =
         Notification.Builder(context, CHANNEL_PROGRESS)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("מגבה תמונות לטלגרם")
             .setContentText(text)
             .setOngoing(true)
@@ -47,7 +48,7 @@ object BackupNotifications {
     fun problem(context: Context, text: String) {
         if (!canNotify(context)) return
         val notification = Notification.Builder(context, CHANNEL_PROBLEMS)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("הגיבוי האוטומטי לא רץ")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
